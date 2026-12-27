@@ -1258,7 +1258,8 @@ private fun SettingsScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("Скрытые файлы (.*)", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("Показывать .SHAREit, .$recycle_bin$ и др.", color = ENColors.Text2, fontSize = 11.5.sp)
+                Text("Показывать папки, начинающиеся с точки", color = ENColors.Text2, fontSize = 11.5.sp)
+
             }
             Switch(checked = showHidden, onCheckedChange = onToggleHidden)
         }
