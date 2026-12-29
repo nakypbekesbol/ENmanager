@@ -1,0 +1,260 @@
+package com.enmanager.app.ui
+
+import android.graphics.Bitmap
+import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.enmanager.app.data.FileEntry
+import com.enmanager.app.data.StorageRepository
+import com.enmanager.app.ui.theme.ENColors
+
+private fun Modifier.matte(shape: Shape): Modifier =
+    clip(shape)
+        .background(Color(0xB82C2C30))
+        .border(0.7.dp, Brush.verticalGradient(listOf(Color(0x4DFFFFFF), Color(0x12FFFFFF))), shape)
+
+@Composable
+private fun rememberThumb(repo: StorageRepository, path: String?): Bitmap? {
+    val bmp by produceState<Bitmap?>(initialValue = null, key1 = path) {
+        value = path?.let { repo.loadThumbnail(it) }
+    }
+    return bmp
+}
+
+@Composable
+private fun PhotoThumb(repo: StorageRepository, entry: FileEntry, modifier: Modifier) {
+    val bmp = rememberThumb(repo, entry.path)
+    Box(modifier.background(Color(0x33FFFFFF)), contentAlignment = Alignment.Center) {
+        if (bmp != null) {
+            Image(bmp.asImageBitmap(), entry.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else {
+            Icon(Icons.Outlined.Image, null, tint = Color(0x99FFFFFF))
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun PhotoGalleryScreen(
+    repo: StorageRepository,
+    items: List<FileEntry>,
+    starredPaths: Set<String>,
+    gridView: Boolean,
+    onOpenFile: (FileEntry) -> Unit,
+    onStar: (FileEntry) -> Unit,
+    onInfo: (FileEntry) -> Unit,
+    onImageToCode: (FileEntry) -> Unit,
+    onCopy: (FileEntry) -> Unit,
+    onMove: (FileEntry) -> Unit,
+    onArchive: (FileEntry) -> Unit,
+    onDeleteRequest: (FileEntry) -> Unit,
+    onChanged: () -> Unit
+) {
+    val context = LocalContext.current
+    var menuTarget by remember { mutableStateOf<FileEntry?>(null) }
+    var renameTarget by remember { mutableStateOf<FileEntry?>(null) }
+    var input by remember { mutableStateOf("") }
+    val ambient = rememberThumb(repo, items.firstOrNull()?.path)
+
+    Box(Modifier.fillMaxSize()) {
+        ambient?.let {
+            Image(it.asImageBitmap(), null, Modifier.matchParentSize().blur(60.dp), contentScale = ContentScale.Crop)
+        }
+        Box(Modifier.matchParentSize().background(Color(0xB8000000)))
+
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(if (gridView) 112.dp else 320.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+            contentPadding = PaddingValues(12.dp, 10.dp, 12.dp, 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(items, key = { it.path }) { entry ->
+                val starred = entry.path in starredPaths
+                if (gridView) {
+                    val shape = RoundedCornerShape(20.dp)
+                    Box(
+                        Modifier
+                            .aspectRatio(1f)
+                            .clip(shape)
+                            .border(0.7.dp, Color(0x33FFFFFF), shape)
+                            .combinedClickable(onClick = { onOpenFile(entry) }, onLongClick = { menuTarget = entry })
+                    ) {
+                        PhotoThumb(repo, entry, Modifier.fillMaxSize())
+                        if (starred) {
+                            Icon(Icons.Outlined.Star, null, tint = Color(0xFFFFB300), modifier = Modifier.align(Alignment.BottomStart).padding(8.dp).size(18.dp))
+                        }
+                        Box(
+                            Modifier.align(Alignment.TopEnd).padding(6.dp).size(30.dp).matte(CircleShape).clickable { menuTarget = entry },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Outlined.MoreVert, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                } else {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .matte(RoundedCornerShape(22.dp))
+                            .combinedClickable(onClick = { onOpenFile(entry) }, onLongClick = { menuTarget = entry })
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PhotoThumb(repo, entry, Modifier.size(54.dp).clip(RoundedCornerShape(14.dp)))
+                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            Text(entry.name, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(StorageRepository.formatSize(entry.sizeBytes), color = Color(0x99FFFFFF), fontSize = 11.5.sp)
+                        }
+                        if (starred) {
+                            Icon(Icons.Outlined.Star, null, tint = Color(0xFFFFB300), modifier = Modifier.size(18.dp))
+                        }
+                        Box(Modifier.size(36.dp).clip(CircleShape).clickable { menuTarget = entry }, contentAlignment = Alignment.Center) {
+                            Icon(Icons.Outlined.MoreVert, null, tint = Color.White)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    menuTarget?.let { entry ->
+        fun run(action: () -> Unit) {
+            menuTarget = null
+            action()
+        }
+        val actions = listOf(
+            PhotoAction("Открыть в другом", Icons.Outlined.OpenInNew, Color(0xFF64B5F6)) { repo.openExternal(entry) },
+            PhotoAction("Поделиться", Icons.Outlined.Share, Color(0xFF5BD68A)) { repo.shareEntry(entry) },
+            PhotoAction("Копировать", Icons.Outlined.ContentCopy, Color(0xFFB0B0B8)) { onCopy(entry) },
+            PhotoAction("Переместить", Icons.Outlined.DriveFileMove, Color(0xFFB0B0B8)) { onMove(entry) },
+            PhotoAction("Добавить в ZIP", Icons.Outlined.FolderZip, Color(0xFFFFA64D)) { onArchive(entry) },
+            PhotoAction(if (entry.path in starredPaths) "Убрать из избранного" else "В избранное", Icons.Outlined.Star, Color(0xFFFFB300)) { onStar(entry) },
+            PhotoAction("Переименовать", Icons.Outlined.DriveFileRenameOutline, Color(0xFF90B4F8)) { renameTarget = entry; input = entry.name },
+            PhotoAction("Фото в код", Icons.Outlined.Code, Color(0xFF5AD1FF)) { onImageToCode(entry) },
+            PhotoAction("Свойства", Icons.Outlined.Info, Color(0xFF409CFF)) { onInfo(entry) },
+            PhotoAction("Удалить", Icons.Outlined.Delete, Color(0xFFFF453A)) { onDeleteRequest(entry) }
+        )
+
+        Dialog(onDismissRequest = { menuTarget = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            BoxWithConstraints(
+                Modifier
+                    .fillMaxSize()
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { menuTarget = null }
+                    .safeDrawingPadding()
+                    .padding(12.dp)
+            ) {
+                val landscape = maxWidth > maxHeight
+                val shape = RoundedCornerShape(30.dp)
+                Box(
+                    Modifier
+                        .align(if (landscape) Alignment.Center else Alignment.BottomCenter)
+                        .widthIn(max = if (landscape) 580.dp else 420.dp)
+                        .fillMaxWidth()
+                        .heightIn(max = maxHeight)
+                        .clip(shape)
+                        .background(Color(0xFF242428))
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                ) {
+                    rememberThumb(repo, entry.path)?.let {
+                        Image(it.asImageBitmap(), null, Modifier.matchParentSize().blur(50.dp), contentScale = ContentScale.Crop)
+                    }
+                    Box(Modifier.matchParentSize().matte(shape))
+                    Column(Modifier.verticalScroll(rememberScrollState()).padding(14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            PhotoThumb(repo, entry, Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)))
+                            Text(entry.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp))
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        actions.chunked(if (landscape) 2 else 1).forEach { line ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                line.forEach { action ->
+                                    Row(
+                                        Modifier
+                                            .weight(1f)
+                                            .padding(vertical = 2.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(Color(0x1AFFFFFF))
+                                            .clickable { run(action.onClick) }
+                                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(action.icon, null, tint = action.tint, modifier = Modifier.size(21.dp))
+                                        Text(
+                                            action.label,
+                                            color = if (action.label == "Удалить") action.tint else Color.White,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(start = 14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    renameTarget?.let { target ->
+        AlertDialog(
+            containerColor = Color(0xF22C2C30),
+            shape = RoundedCornerShape(28.dp),
+            onDismissRequest = { renameTarget = null },
+            title = { Text("Переименовать", color = Color.White) },
+            text = { OutlinedTextField(value = input, onValueChange = { input = it }, singleLine = true, placeholder = { Text("Введите имя") }) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val ok = repo.renameEntry(target, input)
+                    renameTarget = null
+                    Toast.makeText(context, if (ok) "Готово" else "Ошибка", Toast.LENGTH_SHORT).show()
+                    onChanged()
+                }) { Text("Сохранить", color = ENColors.BlueBright) }
+            },
+            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Отмена", color = ENColors.Text2) } }
+        )
+    }
+}
+
+private class PhotoAction(val label: String, val icon: ImageVector, val tint: Color, val onClick: () -> Unit)
