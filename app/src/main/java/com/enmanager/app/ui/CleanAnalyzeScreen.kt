@@ -1,0 +1,603 @@
+package com.enmanager.app.ui
+
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.enmanager.app.data.FileCategory
+import com.enmanager.app.data.FileEntry
+import com.enmanager.app.data.StorageRepository
+import com.enmanager.app.data.StorageStats
+import com.enmanager.app.data.TrashItem
+import com.enmanager.app.ui.theme.ENColors
+
+private enum class CleanTab(val label: String) {
+    ANALYZE("Анализ"),
+    CLEANUP("Очистка")
+}
+
+@Composable
+fun CleanAnalyzeScreen(
+    repo: StorageRepository,
+    stats: StorageStats?,
+    largeItems: List<FileEntry>,
+    trashItems: List<TrashItem>,
+    onOpenCategory: (FileCategory) -> Unit,
+    onOpenTrash: () -> Unit,
+    onEmptyTrash: () -> Unit,
+    onOpenFile: (FileEntry) -> Unit,
+    onDeleteLargeFile: (FileEntry) -> Unit
+) {
+    val context = LocalContext.current
+    var activeTab by remember { mutableStateOf(CleanTab.CLEANUP) }
+    var minSizeMb by remember { mutableIntStateOf(10) }
+
+    val filteredLarge = remember(largeItems, minSizeMb) {
+        val threshold = minSizeMb.toLong() * 1024L * 1024L
+        largeItems.filter { it.sizeBytes >= threshold }
+    }
+    val largeTotalBytes = remember(filteredLarge) {
+        filteredLarge.sumOf { it.sizeBytes }
+    }
+    val trashTotalBytes = remember(trashItems) {
+        trashItems.sumOf { it.sizeBytes }
+    }
+    val appCacheBytes = remember(stats) {
+        runCatching {
+            val c1 = context.cacheDir?.walkTopDown()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+            val c2 = context.externalCacheDir?.walkTopDown()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+            c1 + c2
+        }.getOrDefault(0L)
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // iOS стиліндегі сегментті ауыстырғыш
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(ENColors.GlassFill)
+                .border(0.8.dp, ENColors.GlassRim, RoundedCornerShape(999.dp))
+                .padding(4.dp)
+        ) {
+            CleanTab.entries.forEach { tab ->
+                val selected = tab == activeTab
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (selected) Color(0x40FFFFFF) else Color.Transparent)
+                        .clickable { activeTab = tab }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = tab.label,
+                        color = if (selected) Color.White else ENColors.Text2,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        if (activeTab == CleanTab.ANALYZE) {
+            AnalyzeTabContent(
+                stats = stats,
+                filteredLarge = filteredLarge,
+                largeTotalBytes = largeTotalBytes,
+                minSizeMb = minSizeMb,
+                onSelectMinSize = { minSizeMb = it },
+                onOpenCategory = onOpenCategory,
+                onOpenFile = onOpenFile,
+                onDeleteLargeFile = onDeleteLargeFile,
+                repo = repo
+            )
+        } else {
+            CleanupTabContent(
+                trashItems = trashItems,
+                trashTotalBytes = trashTotalBytes,
+                appCacheBytes = appCacheBytes,
+                onOpenTrash = onOpenTrash,
+                onEmptyTrash = onEmptyTrash,
+                onClearAppCache = {
+                    val freed = runCatching {
+                        var total = 0L
+                        context.cacheDir?.listFiles()?.forEach {
+                            total += if (it.isFile) it.length() else it.walkTopDown().filter { f -> f.isFile }.sumOf { f -> f.length() }
+                            it.deleteRecursively()
+                        }
+                        context.externalCacheDir?.listFiles()?.forEach {
+                            total += if (it.isFile) it.length() else it.walkTopDown().filter { f -> f.isFile }.sumOf { f -> f.length() }
+                            it.deleteRecursively()
+                        }
+                        total
+                    }.getOrDefault(0L)
+                    Toast.makeText(
+                        context,
+                        if (freed > 0L) "Очищено: ${StorageRepository.formatSize(freed)}" else "Кэш уже пуст",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun AnalyzeTabContent(
+    repo: StorageRepository,
+    stats: StorageStats?,
+    filteredLarge: List<FileEntry>,
+    largeTotalBytes: Long,
+    minSizeMb: Int,
+    onSelectMinSize: (Int) -> Unit,
+    onOpenCategory: (FileCategory) -> Unit,
+    onOpenFile: (FileEntry) -> Unit,
+    onDeleteLargeFile: (FileEntry) -> Unit
+) {
+    val pct = stats?.percent ?: 0
+    val used = stats?.usedBytes ?: 0L
+    val total = stats?.totalBytes ?: 0L
+    val free = stats?.freeBytes ?: 0L
+    val categorized = (stats?.photoBytes ?: 0L) +
+        (stats?.audioBytes ?: 0L) +
+        (stats?.videoBytes ?: 0L) +
+        (stats?.docBytes ?: 0L) +
+        (stats?.archiveBytes ?: 0L)
+    val otherBytes = (used - categorized).coerceAtLeast(0L)
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Карточка: Основная память + разбивка по категориям
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(ENColors.GlassFill)
+                    .border(0.8.dp, ENColors.GlassRim, RoundedCornerShape(24.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Основная память", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "${StorageRepository.formatSize(free)} свободно",
+                        color = ENColors.BlueBright,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text("$pct%", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(ENColors.Track)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth((pct / 100f).coerceIn(0f, 1f))
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(Brush.horizontalGradient(listOf(ENColors.Blue, ENColors.CyanBar)))
+                    )
+                }
+
+                Text(
+                    "Занято ${StorageRepository.formatSize(used)} из ${StorageRepository.formatSize(total)}",
+                    color = ENColors.Text2,
+                    fontSize = 11.5.sp
+                )
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    BreakdownRow(Modifier.weight(1f), "Фото", stats?.photoBytes ?: 0L, ENColors.CatPhoto) { onOpenCategory(FileCategory.PHOTO) }
+                    BreakdownRow(Modifier.weight(1f), "Аудио", stats?.audioBytes ?: 0L, ENColors.CatAudio) { onOpenCategory(FileCategory.AUDIO) }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    BreakdownRow(Modifier.weight(1f), "Видео", stats?.videoBytes ?: 0L, ENColors.CatVideo) { onOpenCategory(FileCategory.VIDEO) }
+                    BreakdownRow(Modifier.weight(1f), "Документы", stats?.docBytes ?: 0L, ENColors.CatDoc) { onOpenCategory(FileCategory.DOC) }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    BreakdownRow(Modifier.weight(1f), "Сжатые", stats?.archiveBytes ?: 0L, Color(0xFFD97706)) { onOpenCategory(FileCategory.ARCHIVE) }
+                    BreakdownRow(Modifier.weight(1f), "Другое", otherBytes, ENColors.Text2) {}
+                }
+            }
+        }
+
+        // Заголовок + фильтры для больших файлов
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Большие файлы", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "${filteredLarge.size} шт. • ${StorageRepository.formatSize(largeTotalBytes)}",
+                        color = ENColors.BlueBright,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(10, 50, 100).forEach { mb ->
+                        val active = minSizeMb == mb
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (active) ENColors.Blue else ENColors.Card)
+                                .border(0.5.dp, if (active) ENColors.BlueBright else ENColors.Border, RoundedCornerShape(999.dp))
+                                .clickable { onSelectMinSize(mb) }
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                "> $mb МБ",
+                                color = if (active) Color.White else ENColors.Text2,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (filteredLarge.isEmpty()) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(ENColors.GlassFill)
+                        .border(0.8.dp, ENColors.GlassRim, RoundedCornerShape(16.dp))
+                        .padding(20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Файлов больше $minSizeMb МБ не найдено", color = ENColors.Text2, fontSize = 13.sp)
+                }
+            }
+        } else {
+            items(filteredLarge.take(60), key = { it.path }) { entry ->
+                LargeFileRow(
+                    repo = repo,
+                    entry = entry,
+                    onClick = { onOpenFile(entry) },
+                    onDelete = { onDeleteLargeFile(entry) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CleanupTabContent(
+    trashItems: List<TrashItem>,
+    trashTotalBytes: Long,
+    appCacheBytes: Long,
+    onOpenTrash: () -> Unit,
+    onEmptyTrash: () -> Unit,
+    onClearAppCache: () -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Карточка: Корзина
+        item {
+            CleanActionCard(
+                title = "Корзина",
+                sizeText = StorageRepository.formatSize(trashTotalBytes),
+                description = if (trashItems.isNotEmpty()) {
+                    "В корзине ${trashItems.size} объектов. Очистите, чтобы освободить место."
+                } else {
+                    "Корзина пуста. Удалённые файлы будут попадать сюда."
+                },
+                primaryText = "Очистить",
+                primaryEnabled = trashItems.isNotEmpty(),
+                onPrimaryClick = onEmptyTrash,
+                secondaryText = "Ещё",
+                onSecondaryClick = onOpenTrash
+            ) {
+                trashItems.take(2).forEach { item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(ENColors.Input),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Delete, null, tint = ENColors.Danger, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            item.originalName,
+                            color = ENColors.Text,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            StorageRepository.formatSize(item.sizeBytes),
+                            color = ENColors.BlueBright,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+
+        // Карточка: Кэш ENmanager
+        item {
+            CleanActionCard(
+                title = "Кэш приложения",
+                sizeText = StorageRepository.formatSize(appCacheBytes),
+                description = "Временные файлы и миниатюры, созданные ENmanager.",
+                primaryText = "Очистить",
+                primaryEnabled = appCacheBytes > 0L,
+                onPrimaryClick = onClearAppCache,
+                secondaryText = null,
+                onSecondaryClick = null
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Color(0x260A84FF)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.CleaningServices, null, tint = ENColors.BlueBright, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        if (appCacheBytes > 0L) "Можно безопасно удалить" else "Кэш уже очищен",
+                        color = if (appCacheBytes > 0L) ENColors.Text2 else ENColors.Success,
+                        fontSize = 12.5.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BreakdownRow(
+    modifier: Modifier,
+    label: String,
+    bytes: Long,
+    dotColor: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0x14FFFFFF))
+            .clickable { onClick() }
+            .padding(horizontal = 9.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(label, color = ENColors.Text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(4.dp))
+        Text(
+            StorageRepository.formatSize(bytes),
+            color = ENColors.Text2,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun CleanActionCard(
+    title: String,
+    sizeText: String,
+    description: String,
+    primaryText: String,
+    primaryEnabled: Boolean,
+    onPrimaryClick: () -> Unit,
+    secondaryText: String?,
+    onSecondaryClick: (() -> Unit)?,
+    content: @Composable () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(ENColors.GlassFill)
+            .border(0.8.dp, ENColors.GlassRim, RoundedCornerShape(24.dp))
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(title, color = Color.White, fontSize = 16.5.sp, fontWeight = FontWeight.Bold)
+                Text(sizeText, color = ENColors.BlueBright, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.height(5.dp))
+            Text(description, color = ENColors.Text2, fontSize = 12.5.sp, lineHeight = 18.sp)
+            content()
+        }
+
+        Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(ENColors.Border))
+
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(enabled = primaryEnabled) { onPrimaryClick() }
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    primaryText,
+                    color = if (primaryEnabled) ENColors.BlueBright else ENColors.Text3,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            if (secondaryText != null && onSecondaryClick != null) {
+                Box(modifier = Modifier.width(0.5.dp).height(42.dp).background(ENColors.Border))
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onSecondaryClick() }
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        secondaryText,
+                        color = ENColors.Text,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LargeFileRow(
+    repo: StorageRepository,
+    entry: FileEntry,
+    onClick: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val (icon, tint, bg) = when {
+        repo.isImageFile(entry.name) -> Triple(Icons.Rounded.Image, ENColors.CatPhoto, ENColors.CatPhotoBg)
+        repo.isAudioFile(entry.name) -> Triple(Icons.Rounded.AudioFile, ENColors.CatAudio, ENColors.CatAudioBg)
+        repo.isVideoFile(entry.name) -> Triple(Icons.Rounded.Videocam, ENColors.CatVideo, ENColors.CatVideoBg)
+        repo.isArchiveFile(entry.name) -> Triple(Icons.Rounded.FolderZip, ENColors.CatVideo, ENColors.CatVideoBg)
+        repo.isTextFile(entry.name) -> Triple(Icons.Rounded.Description, ENColors.CatDoc, ENColors.CatDocBg)
+        else -> Triple(Icons.Rounded.InsertDriveFile, ENColors.Text2, ENColors.Input)
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(ENColors.GlassFill)
+            .border(0.8.dp, ENColors.GlassRim, RoundedCornerShape(18.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(bg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(entry.name, color = ENColors.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                entry.path.substringBeforeLast('/', ""),
+                color = ENColors.Text3,
+                fontSize = 10.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            StorageRepository.formatSize(entry.sizeBytes),
+            color = ENColors.BlueBright,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.width(4.dp))
+        Icon(
+            Icons.Rounded.Delete,
+            null,
+            tint = ENColors.Danger,
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .clickable { onDelete() }
+                .padding(4.dp)
+        )
+    }
+}
